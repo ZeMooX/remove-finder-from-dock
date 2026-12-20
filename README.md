@@ -22,19 +22,19 @@ Due to macOS relying quiet heavily on Finder for some core system functionality 
 
 - **No** System Integrity Protection (SIP)
 
-- **No** Signed System Volume (SSV) *(Monterey and newer only)*
+- macOS 11 and later use a [signed system volume (SSV)](https://support.apple.com/guide/security/signed-system-volume-security-secd698747c9/web). Modifying the system volume can prevent the Mac from booting. Do not use this guide on a Mac where you rely on those protections.
 
 - Updating macOS re-enables Finder
 
 - Desktop Icons aren't displayed (can be substituted with a 3rd party app)
 
-- This guide is (so far) entirely untested on any other setup than mentioned below and is for other systems only meant as a general guideline.
+- Only the Monterey setup below was tested by the maintainer. Later versions are community reports, not a compatibility guarantee.
 
 ## Tested Platform
 
 Apple MacBook Pro 13 – Late 2020 (13.30 ", M1, 16 GB, 512 GB) - macOS Monterey
 
-(Instructions for later MacOS versions provided as well)
+Community reports: [Sequoia 15.1.1](https://github.com/ZeMooX/remove-finder-from-dock/issues/1), [Sequoia 15.4](https://github.com/ZeMooX/remove-finder-from-dock/pull/2), and [Tahoe 26.5](https://github.com/ZeMooX/remove-finder-from-dock/issues/1#issuecomment-4458545796). [A Sequoia 15.6 user reported a mount failure](https://github.com/ZeMooX/remove-finder-from-dock/issues/3).
 
 ![](https://raw.githubusercontent.com/ZeMooX/remove-finder-from-dock/main/md-img/about.png)
 
@@ -74,86 +74,84 @@ Having read all the previous points *meticulously* and still want to get rid of 
 
 1. Launch the terminal application of your choice.
 
-2. Create a new directory in your home directory. This new directory will be the mount point for the system partition.
-   
+2. Create an empty mount point in your home directory. If this fails because the path exists, do not reuse it unless it is an empty directory, not a symlink, and not an existing mount point.
+
    ```bash
-   mkdir -m777 ~/systemmount
+   mkdir -m 700 "$HOME/systemmount"
    ```
 
-3. Figure out which is the system partition
-   
+3. Identify the APFS volume with the `System` role for the macOS installation you intend to modify. Use `diskutil info /` to identify what the current root is mounted from, and `diskutil apfs list` to find the parent System volume. The running root may be a snapshot (for example, `disk3s1s1` of `disk3s1`). Do not use the snapshot, the Data volume, or an identifier copied from someone else.
+
+4. Mount the **System volume**, substituting its actual identifier for the example `disk3s1`.
+
    ```bash
-   $ diskutil list
-   
-   /dev/disk0 (internal):
-      #:                       TYPE NAME                    SIZE       IDENTIFIER
-      0:      GUID_partition_scheme                         500.3 GB   disk0
-      1:             Apple_APFS_ISC ⁨⁩                        524.3 MB   disk0s1
-      2:                 Apple_APFS ⁨Container disk3⁩         494.4 GB   disk0s2
-      3:        Apple_APFS_Recovery ⁨⁩                        5.4 GB     disk0s3
-   
-   /dev/disk3 (synthesized):
-      #:                       TYPE NAME                    SIZE       IDENTIFIER
-      0:      APFS Container Scheme Physical Store disk0s2  500.3 GB   disk3
-      1:                APFS Volume ⁨Macintosh HD⁩            15.4 GB    disk3s1
-      3:                APFS Volume ⁨Preboot⁩                 634.2 MB   disk3s2
-      4:                APFS Volume ⁨Recovery⁩                882.2 MB   disk3s3
-      5:                APFS Volume ⁨Data⁩                    358.0 GB   disk3s5
-      6:                APFS Volume ⁨VM⁩                      1.1 GB     disk3s6
+   sudo mount -o nobrowse -t apfs /dev/disk3s1 "$HOME/systemmount"
    ```
 
-4. Mount the system partition `Macintosh HD` with the following command at our previously created directory`systemmount`. The identifier for your system partition could be different, replace `disk3s1` with the identifier from your system.
-   
-   ```bash
-   sudo mount -o nobrowse -t apfs /dev/disk3s1 ~/systemmount
-   ```
+5. Before editing anything, use `mount` to verify that the intended System volume is mounted at `$HOME/systemmount` and that the mount is not read-only. The running root snapshot at `/` is not that separate mount.
+
+#### If mounting says `Resource busy`
+
+The cause of [the Sequoia 15.6 report](https://github.com/ZeMooX/remove-finder-from-dock/issues/3) was not established. Before trying again, check the device identifier and whether the System volume or target directory is already mounted:
+
+```bash
+diskutil info /
+diskutil apfs list
+mount
+```
+
+If the intended volume is already mounted at your intended path, verify its identity and write status rather than mounting it a second time. If it is mounted elsewhere, the target is in use, or you cannot confidently identify the System volume, stop. Do not force-unmount the active system, try random disk identifiers, or proceed to the plist edit after a failed mount.
 
 ### 3) Modify Plist File
 
-Open the following file in an editor of your choice:
+Keep a backup copy of the original plist outside the mounted System volume before editing. Use the following path for your version:
 
-macOS versions **older** than Monterey:
+Historical location mentioned by this guide on older macOS versions (not tested here):
 ```bash
 ~/systemmount/Library/Preferences/com.apple.finder.plist
 ```
 
 Monterey and later:
 ```bash
-~/systemmount/Library/CoreServices/Dock.app/Contents/Resources/DockMenus.plist
+~/systemmount/System/Library/CoreServices/Dock.app/Contents/Resources/DockMenus.plist
 ```
-<sub>Thank you [@journey-ad](https://github.com/journey-ad) for the feedback for Sequoia.</sub>
+<sub>Thanks to [@journey-ad](https://github.com/journey-ad) for the Sequoia report and [@purpose-pending](https://github.com/purpose-pending) for the [path correction](https://github.com/ZeMooX/remove-finder-from-dock/pull/2).</sub>
 
 
-Look for the `finder-running` section and add the following snippet within the `<array>`:
+Look for the `finder-running` key and add the following entry inside its array, unless the entry already exists:
 
 ```xml
 <dict>
-    <key>command</key>
-    <integer>1004</integer>
-    <key>name</key>
-    <string>REMOVE_FROM_DOCK</string>
+    <key>command</key>
+    <integer>1004</integer>
+    <key>name</key>
+    <string>REMOVE_FROM_DOCK</string>
 </dict>
 ```
 
-### 4) Bless modified file
-
-The act of *Blessing* is required in order to make the modified file system bootable.
-
-macOS versions **older** than Monterey:
+On versions that use `DockMenus.plist`, verify the saved plist before proceeding. If `plutil` reports an error, stop and restore a known-good copy before attempting to create a boot snapshot.
 
 ```bash
-sudo bless --folder "~/systemmount/System/Library/CoreServices/" --bootefi --create-snapshot
+plutil -lint "$HOME/systemmount/System/Library/CoreServices/Dock.app/Contents/Resources/DockMenus.plist"
 ```
 
-Monterey and later:
+**Optional, community-reported:** [@isqqcle](https://github.com/ZeMooX/remove-finder-from-dock/issues/1#issuecomment-4458545796) also added the same entry to the separate `trash` array on Tahoe 26.5. That optional change targets Trash, not Finder. The resulting Dock behavior was not independently tested.
+
+### 4) Bless the modified system
+
+Use the mount point of the verified System volume. The local `bless --help` describes `--mount` as taking a mount point, not a subdirectory. For the APFS snapshot workflow, the documented syntax is:
 
 ```bash
-sudo bless --mount "/Users/<your_username>/systemmount/System/Library/CoreServices" --setBoot --create-snapshot
+sudo bless --mount "$HOME/systemmount" --setBoot --create-snapshot
 ```
+
+This invocation was not live-tested for the current guide update. Earlier [Sequoia feedback](https://github.com/ZeMooX/remove-finder-from-dock/issues/1) reported success with the absolute `CoreServices` path. If your installed `bless` does not support these flags or reports an error, stop rather than guessing a different path or rebooting into an unverified snapshot.
 
 ### 5) Reboot
 
-After a reboot you should now be able to `Right Click Finder -> Options -> Remove from Dock`. Enjoy.
+Only after the snapshot command succeeds, reboot. Then right-click Finder and choose **Options → Remove from Dock**.
+
+If an open-app dot lingers where Finder used to be, a [Tahoe 26.5 user](https://github.com/ZeMooX/remove-finder-from-dock/issues/1#issuecomment-4458545796) reported that turning off **Show indicators for open applications** in **System Settings → Desktop & Dock**, removing Finder, then turning the setting back on cleared it. This workaround changes an ordinary Dock preference; it does not require remounting the system.
 
 ## Sources / Credits
 
